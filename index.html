@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>我們的約會手帳</title>
+    
+    <!-- 1. 引入 Google Fonts 思源宋體 (Noto Serif TC) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    
+    <!-- 2. 引入 100% 穩定的 Tailwind CSS 官方 CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      // 設定 Tailwind 使用思源宋體作為預設 Serif 字體
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              serif: ['"Noto Serif TC"', 'serif'],
+            }
+          }
+        }
+      }
+    </script>
+
+    <!-- 3. 補回扭蛋機所需的自訂動畫與樣式 -->
+    <style>
+      @keyframes gacha-shake { 
+        0% { transform: rotate(0deg); } 
+        25% { transform: rotate(4deg) translate(2px, -2px); } 
+        50% { transform: rotate(0deg) translate(-2px, 2px); } 
+        75% { transform: rotate(-4deg) translate(2px, 2px); } 
+        100% { transform: rotate(0deg); } 
+      }
+      .animate-gacha-shake { animation: gacha-shake 0.2s infinite; }
+
+      @keyframes ball-jiggle { 
+        0%, 100% { transform: translate(0, 0); } 
+        25% { transform: translate(-8px, 8px) rotate(15deg); } 
+        50% { transform: translate(8px, -4px) rotate(-10deg); } 
+        75% { transform: translate(-6px, -8px) rotate(5deg); } 
+      }
+      .animate-ball-jiggle { animation: ball-jiggle 0.3s infinite; }
+
+      @keyframes ball-drop { 
+        0% { transform: translate(-50%, -120px); opacity: 0; animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); } 
+        5% { opacity: 1; } 
+        30% { transform: translate(-50%, 0px) scaleY(0.8) scaleX(1.2); animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); } 
+        50% { transform: translate(-50%, -40px) scaleY(1.05) scaleX(0.95); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); } 
+        70% { transform: translate(-50%, 0px) scaleY(0.9) scaleX(1.1); animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); } 
+        85% { transform: translate(-50%, -15px) scale(1); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); } 
+        95% { transform: translate(-50%, 0px) scaleY(0.95) scaleX(1.05); animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); } 
+        100% { transform: translate(-50%, 0px) scale(1); opacity: 1; } 
+      }
+      .animate-ball-drop { animation: ball-drop 0.7s forwards; }
+
+      .scrollbar-hide::-webkit-scrollbar { display: none; }
+      .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
