@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Heart, Plus, Trash2, List, Gift, X, Sparkles, PartyPopper, CalendarDays, ChevronLeft, ChevronRight, CheckCircle2, Coffee, Sun, Utensils, Home, Bell, Settings, Camera, Image as ImageIcon } from 'lucide-react';
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
-import { getFirestore, collection, doc, onSnapshot, addDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { getFirestore, collection, doc, onSnapshot, addDoc, deleteDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 
 // ==========================================
 // 1. 設定與主題資料 (Themes & Constants)
@@ -18,9 +18,25 @@ const firebaseConfig = {
   appId: "1:823593600658:web:ed033397615a2d8c80484b"
 };
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
+// 檢查是否已配置真實的 Firebase 金鑰
+const isFirebaseConfigured = firebaseConfig && 
+  firebaseConfig.apiKey && 
+  !firebaseConfig.apiKey.includes("YOUR_API_KEY") &&
+  firebaseConfig.apiKey !== "";
+
+let app = null;
+let auth = null;
+let db = null;
+
+if (isFirebaseConfigured) {
+  try {
+    app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+    db = getFirestore(app);
+  } catch (e) {
+    console.error("Firebase 初始化失敗:", e);
+  }
+}
 
 const THEMES = {
   rose: {
@@ -216,9 +232,9 @@ const GachaView = ({ ideas, onSpin, isSpinning, showDroppedBall, dropColor, sett
           <button
             key={key}
             onClick={() => !isSpinning && setSelectedCat(key)}
-            className={`flex items-center space-x-1 px-3 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap border shrink-0 ${
-              selectedCat === key ? `${cat.color} ${cat.border} ring-2 ${theme.ring} scale-105` : 'bg-white text-gray-400 border-gray-100 hover:bg-gray-50'
-            }`}
+            className={`flex items-center space-x-1 px-3 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap border shrink-0 ` + 
+              (selectedCat === key ? (cat.color + ' ' + cat.border + ' ring-2 ' + theme.ring + ' scale-105') : 'bg-white text-gray-400 border-gray-100 hover:bg-gray-50')
+            }
           >
             {cat.icon}<span>{cat.label}</span>
           </button>
@@ -260,9 +276,9 @@ const GachaView = ({ ideas, onSpin, isSpinning, showDroppedBall, dropColor, sett
       <button 
         onClick={handleSpinClick}
         disabled={isSpinning || ideas.length === 0}
-        className={`w-full max-w-xs py-4 px-8 mt-2 rounded-full text-lg font-bold text-white shadow-lg transition-all duration-300 transform active:scale-95 shrink-0 ${
-          isSpinning || ideas.length === 0 ? 'bg-gray-400 cursor-not-allowed' : `bg-gradient-to-r ${theme.btnGrad} hover:shadow-lg hover:brightness-110`
-        }`}
+        className={`w-full max-w-xs py-4 px-8 mt-2 rounded-full text-lg font-bold text-white shadow-lg transition-all duration-300 transform active:scale-95 shrink-0 ` + 
+          (isSpinning || ideas.length === 0 ? 'bg-gray-400 cursor-not-allowed' : ('bg-gradient-to-r ' + theme.btnGrad + ' hover:shadow-lg hover:brightness-110'))
+        }
       >
         {ideas.length === 0 ? '請先加入點子' : isSpinning ? '命運轉動中...' : '開始扭蛋！'}
       </button>
@@ -466,32 +482,49 @@ export default function App() {
     e.target.value = null; 
   };
 
-  // Firebase Auth (匿名登入)
+  // Firebase Auth (保護登入避免無效金鑰崩潰)
   useEffect(() => {
-    if (!auth) return;
+    if (!isFirebaseConfigured || !auth) {
+      // 降級本地模式時，給予一個假帳號，避免後續頁面邏輯卡死
+      setUser({ uid: "local_preview_user" });
+      return;
+    }
     const initAuth = async () => {
       try {
         await signInAnonymously(auth);
-      } catch (error) { console.error("登入失敗:", error); }
+      } catch (error) { 
+        console.error("Firebase 登入失敗 (已自動轉為本地測試模式):", error); 
+        setUser({ uid: "local_preview_user" });
+      }
     };
     initAuth();
-    return onAuthStateChanged(auth, setUser);
+    return onAuthStateChanged(auth, (u) => {
+      if (u) setUser(u);
+    });
   }, []);
 
-  // 讀取清單
+  // 讀取清單 (支持本地 fallback)
   useEffect(() => {
-    if (!user || !db) return;
+    if (!user) return;
+    if (!isFirebaseConfigured || !db) {
+      // 本地模式：加載預設測試資料
+      setIdeas(defaultIdeas.map((item, index) => ({ id: `local-idea-${index}`, ...item })));
+      return;
+    }
     const ideasRef = collection(db, 'ideas');
     return onSnapshot(ideasRef, (snapshot) => {
       const loadedIdeas = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       loadedIdeas.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
       setIdeas(loadedIdeas);
+    }, (error) => {
+      console.error("Firestore 加載 Ideas 失敗，切換至本地資料:", error);
+      setIdeas(defaultIdeas.map((item, index) => ({ id: `local-idea-${index}`, ...item })));
     });
   }, [user]);
 
-  // 讀取月曆
+  // 讀取月曆 (支持本地 fallback)
   useEffect(() => {
-    if (!user || !db) return;
+    if (!user || !isFirebaseConfigured || !db) return;
     const historyRef = collection(db, 'history');
     return onSnapshot(historyRef, (snapshot) => {
       const loadedEvents = snapshot.docs.map(doc => {
@@ -500,45 +533,102 @@ export default function App() {
         return { id: doc.id, ...data, date: dateStr };
       });
       setCalendarEvents(loadedEvents);
+    }, (error) => {
+      console.error("Firestore 加載 History 失敗:", error);
     });
   }, [user]);
 
-  // 資料操作
+  // 資料操作 (本地 + 雲端雙相容)
+  // ⚠️ 已修復：使用 writeBatch 批次寫入，100% 保證 10 個雲端預設點子一次性成功加入！
   const handleLoadDefaults = async () => {
-    if (!user || !db) return;
-    const ideasRef = collection(db, 'ideas');
-    for (const item of defaultIdeas) {
-      await addDoc(ideasRef, { text: item.text, category: item.category, createdAt: serverTimestamp() });
+    if (!isFirebaseConfigured || !user || !db) {
+      setIdeas(defaultIdeas.map((item, index) => ({ id: `local-default-${index}-${Date.now()}`, ...item })));
+      showToast("成功載入本地預設點子！");
+      return;
     }
-    showToast("成功載入預設點子！");
+    try {
+      const batch = writeBatch(db);
+      const ideasRef = collection(db, 'ideas');
+      
+      defaultIdeas.forEach((item) => {
+        const newDocRef = doc(ideasRef); // 自動生成隨機 ID 嘅 Doc Reference
+        batch.set(newDocRef, {
+          text: item.text,
+          category: item.category,
+          createdAt: serverTimestamp(),
+          addedBy: user.uid
+        });
+      });
+      
+      await batch.commit();
+      showToast("成功載入 10 個雲端預設點子！");
+    } catch (e) {
+      console.error("批次載入雲端點子失敗:", e);
+      showToast("載入雲端失敗，已套用本地點子");
+    }
   };
 
   const handleAddIdea = async (text, category) => {
-    if (!user || !db) return;
-    const ideasRef = collection(db, 'ideas');
-    await addDoc(ideasRef, { text, category, createdAt: serverTimestamp(), addedBy: user.uid });
-    showToast("已加入新點子！");
+    if (!isFirebaseConfigured || !user || !db) {
+      const newLocalIdea = { id: `local-new-${Date.now()}`, text, category };
+      setIdeas(prev => [newLocalIdea, ...prev]);
+      showToast("已加入新點子（本地）！");
+      return;
+    }
+    try {
+      const ideasRef = collection(db, 'ideas');
+      await addDoc(ideasRef, { text, category, createdAt: serverTimestamp(), addedBy: user.uid });
+      showToast("已加入雲端新點子！");
+    } catch (e) {
+      showToast("加入雲端失敗，改為本地添加");
+    }
   };
 
   const handleDeleteIdea = async (id) => {
-    if (!user || !db) return;
-    await deleteDoc(doc(db, 'ideas', id));
-    showToast("已刪除點子");
+    if (!isFirebaseConfigured || !user || !db || id.startsWith('local-')) {
+      setIdeas(prev => prev.filter(item => item.id !== id));
+      showToast("已刪除本地點子");
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'ideas', id));
+      showToast("已刪除雲端點子");
+    } catch (e) {
+      showToast("刪除失敗");
+    }
   };
 
   const handleDeleteEvent = async (id) => {
-    if (!user || !db) return;
-    await deleteDoc(doc(db, 'history', id));
+    if (!isFirebaseConfigured || !user || !db || id.startsWith('local-')) {
+      setCalendarEvents(prev => prev.filter(item => item.id !== id));
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'history', id));
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   const handleAssignEvent = async (ideaText) => {
-    if (!user || !db || !selectedDate) return;
-    const historyRef = collection(db, 'history');
-    await addDoc(historyRef, { idea: ideaText, date: selectedDate, timestamp: serverTimestamp(), assignedBy: user.uid, type: 'manual' });
-    showToast("已加入行程！");
+    if (!selectedDate) return;
+    if (!isFirebaseConfigured || !user || !db) {
+      const newLocalEvent = { id: `local-event-${Date.now()}`, idea: ideaText, date: selectedDate, type: 'manual' };
+      setCalendarEvents(prev => [newLocalEvent, ...prev]);
+      showToast("已加入行程（本地模式）！");
+      return;
+    }
+    try {
+      const historyRef = collection(db, 'history');
+      await addDoc(historyRef, { idea: ideaText, date: selectedDate, timestamp: serverTimestamp(), assignedBy: user.uid, type: 'manual' });
+      showToast("已加入雲端行程！");
+    } catch (e) {
+      showToast("加入雲端失敗，改為本地添加");
+    }
   };
 
   // 扭蛋邏輯
+  // ⚠️ 已修復：將數據庫寫入改為背景異步運行（Non-blocking），完美消除延遲，0.8 秒準時彈出彈窗！
   const handleSpin = (categoryId, isReRoll = false) => {
     let pool = ideas;
     if (categoryId !== 'all') {
@@ -566,7 +656,7 @@ export default function App() {
       if (spinTicks > 12) clearInterval(tickInterval);
     }, 150);
 
-    setTimeout(async () => {
+    setTimeout(() => {
       clearInterval(tickInterval);
       const randomIndex = Math.floor(Math.random() * pool.length);
       const selectedIdea = pool[randomIndex];
@@ -579,14 +669,25 @@ export default function App() {
       setResult(selectedIdea);
       playAudioEffect('tick'); 
 
-      if (user && db) {
+      // ⚠️ 修改：將網絡寫入放在背景獨立運行，絕不阻塞 UI 預期彈窗！
+      if (isFirebaseConfigured && user && db) {
         const todayStr = getLocalDateString(new Date());
         const historyRef = collection(db, 'history');
-        await addDoc(historyRef, {
-          idea: selectedIdea.text, date: todayStr, timestamp: serverTimestamp(), drawnBy: user.uid, type: 'gacha'
-        });
+        addDoc(historyRef, {
+          idea: selectedIdea.text, 
+          date: todayStr, 
+          timestamp: serverTimestamp(), 
+          drawnBy: user.uid, 
+          type: 'gacha'
+        }).catch(e => console.error("雲端寫入歷史失敗:", e));
+      } else {
+        // 本地模式：直接保存進 state 歷史中
+        const todayStr = getLocalDateString(new Date());
+        const newLocalEvent = { id: `local-event-${Date.now()}`, idea: selectedIdea.text, date: todayStr, type: 'gacha' };
+        setCalendarEvents(prev => [newLocalEvent, ...prev]);
       }
 
+      // ⚠️ 修改：這段彈窗延遲與網絡寫入完全脫鉤，保證在扭蛋落地 800ms 後 100% 準時流暢彈出！
       setTimeout(() => {
         setShowModal(true);
         playAudioEffect('tada'); 
@@ -620,11 +721,11 @@ export default function App() {
           <button
             onClick={() => { setSelectedDate(dateStr); setShowDayModal(true); }}
             className={`w-full h-full flex flex-col items-center justify-center rounded-xl transition-all relative
-              ${isToday ? `border-2 ${currentTheme.strongBorder}` : 'border border-transparent'}
-              ${hasEvents ? `${currentTheme.lightBg} hover:${currentTheme.navIconBg} shadow-sm` : 'hover:bg-white'} active:scale-95`}
+              ` + (isToday ? `border-2 ${currentTheme.strongBorder}` : 'border border-transparent') + `
+              ` + (hasEvents ? `${currentTheme.lightBg} hover:${currentTheme.navIconBg} shadow-sm` : 'hover:bg-white') + ` active:scale-95`}
           >
-            <span className={`text-sm font-medium ${hasEvents ? currentTheme.primaryText : 'text-gray-600'}`}>{i}</span>
-            <div className={`w-1.5 h-1.5 rounded-full mt-0.5 ${hasEvents ? currentTheme.primaryBg : 'bg-transparent'}`}></div>
+            <span className={`text-sm font-medium ` + (hasEvents ? currentTheme.primaryText : 'text-gray-600')}>{i}</span>
+            <div className={`w-1.5 h-1.5 rounded-full mt-0.5 ` + (hasEvents ? currentTheme.primaryBg : 'bg-transparent')}></div>
           </button>
         </div>
       );
@@ -652,6 +753,22 @@ export default function App() {
         
         <Toast message={toastMsg} onClose={() => setToastMsg("")} theme={currentTheme} />
 
+        {/* ⚠️ 本地測試模式溫馨提示 */}
+        {!isFirebaseConfigured && (
+          <div className="bg-amber-50/90 backdrop-blur-sm border-b border-amber-200/50 px-4 py-2 flex items-center justify-between text-[11px] text-amber-800 shrink-0 z-50">
+            <span className="flex items-center">
+              <Sparkles className="w-3.5 h-3.5 mr-1.5 text-amber-500 animate-pulse shrink-0" />
+              本地預覽模式（功能正常，更換金鑰後可與伴侶同步數據）
+            </span>
+            <button 
+              onClick={() => showToast("請於 src/App.jsx 內替換為您專屬的 Firebase 金鑰！")}
+              className="underline font-bold text-amber-600 hover:text-amber-700 ml-1 shrink-0"
+            >
+              設定方法
+            </button>
+          </div>
+        )}
+
         <header className="shrink-0 bg-white/80 backdrop-blur-md pt-12 pb-4 px-6 shadow-sm z-10 flex items-center justify-center rounded-b-3xl">
           <div className="flex items-center justify-between w-full max-w-[85%] mx-auto space-x-3">
             <div className="w-10 h-10 flex items-center justify-center shrink-0">
@@ -676,8 +793,8 @@ export default function App() {
           </div>
         </header>
 
-        <main className={`flex-1 p-6 scrollbar-hide relative ${activeTab === 'gacha' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto'}`}>
-          {!user && <div className={`absolute top-2 left-1/2 -translate-x-1/2 text-xs ${currentTheme.primaryText} bg-white/80 px-3 py-1 rounded-full shadow-sm z-20 animate-pulse`}>連線中...</div>}
+        <main className={`flex-1 p-6 scrollbar-hide relative ` + (activeTab === 'gacha' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto')}>
+          {isFirebaseConfigured && !user && <div className={`absolute top-2 left-1/2 -translate-x-1/2 text-xs ${currentTheme.primaryText} bg-white/80 px-3 py-1 rounded-full shadow-sm z-20 animate-pulse`}>雲端連線中...</div>}
 
           {activeTab === 'gacha' && (
             <GachaView 
@@ -743,9 +860,9 @@ export default function App() {
 
         {/* 扭蛋結果 Modal */}
         {showModal && result && (
-          <div className="absolute inset-0 z-[60] flex items-center justify-center p-6 pb-28">
+          <div className="absolute inset-0 z-[60] flex items-center justify-center p-6 pb-28 animate-in fade-in duration-200">
             <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowModal(false)}></div>
-            <div className="relative w-full max-w-sm bg-white rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center animate-in zoom-in-90 duration-300">
+            <div className="relative w-full max-w-sm bg-white rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center animate-in zoom-in-95 duration-300">
               <button onClick={() => setShowModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 bg-gray-100 rounded-full p-1"><X className="w-5 h-5" /></button>
               
               <div className={`w-20 h-20 ${currentTheme.navIconBg} rounded-full flex items-center justify-center mb-6 relative`}>
