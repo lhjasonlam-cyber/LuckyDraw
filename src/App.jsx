@@ -64,7 +64,7 @@ const THEMES = {
     gachaGlow: 'bg-purple-300', gachaBorder: 'border-purple-300', gachaBase: 'from-purple-500 to-purple-600', gachaBaseBorder: 'border-purple-400', gachaHoleBorder: 'border-purple-700', themeColorMarker: 'bg-purple-400'
   },
   amber: {
-    id: 'amber', name: '溫暖夕陽', bg: 'from-amber-50 via-orange-100 to-amber-200',
+    id: 'amber', name: '溫慢夕陽', bg: 'from-amber-50 via-orange-100 to-amber-200',
     primaryText: 'text-amber-500', primaryFill: 'fill-amber-500', primaryBg: 'bg-amber-500',
     btnGrad: 'from-amber-500 to-orange-400', lightBg: 'bg-amber-50', lightBorder: 'border-amber-200', strongBorder: 'border-amber-400', ring: 'ring-amber-300', navIconBg: 'bg-amber-100',
     gachaGlow: 'bg-amber-300', gachaBorder: 'border-amber-300', gachaBase: 'from-amber-500 to-amber-600', gachaBaseBorder: 'border-amber-400', gachaHoleBorder: 'border-amber-700', themeColorMarker: 'bg-amber-400'
@@ -503,12 +503,23 @@ export default function App() {
     });
   }, []);
 
-  // 讀取清單 (支持本地 fallback)
+  // 讀取清單 (支持本地 localStorage 永久存檔備份 💾)
   useEffect(() => {
     if (!user) return;
     if (!isFirebaseConfigured || !db) {
-      // 本地模式：加載預設測試資料
-      setIdeas(defaultIdeas.map((item, index) => ({ id: `local-idea-${index}`, ...item })));
+      try {
+        const saved = localStorage.getItem('localIdeas');
+        if (saved) {
+          setIdeas(JSON.parse(saved));
+        } else {
+          // 首次加載，將預設 10 個點子永久存入 localStorage 
+          const initial = defaultIdeas.map((item, index) => ({ id: `local-idea-${index}`, ...item }));
+          setIdeas(initial);
+          localStorage.setItem('localIdeas', JSON.stringify(initial));
+        }
+      } catch (e) {
+        console.error("讀取本地儲存點子失敗:", e);
+      }
       return;
     }
     const ideasRef = collection(db, 'ideas');
@@ -518,13 +529,27 @@ export default function App() {
       setIdeas(loadedIdeas);
     }, (error) => {
       console.error("Firestore 加載 Ideas 失敗，切換至本地資料:", error);
-      setIdeas(defaultIdeas.map((item, index) => ({ id: `local-idea-${index}`, ...item })));
+      const saved = localStorage.getItem('localIdeas');
+      if (saved) setIdeas(JSON.parse(saved));
     });
   }, [user]);
 
-  // 讀取月曆 (支持本地 fallback)
+  // 讀取月曆歷史行程 (支持本地 localStorage 永久存檔備份 💾)
   useEffect(() => {
-    if (!user || !isFirebaseConfigured || !db) return;
+    if (!user) return;
+    if (!isFirebaseConfigured || !db) {
+      try {
+        const saved = localStorage.getItem('localHistory');
+        if (saved) {
+          setCalendarEvents(JSON.parse(saved));
+        } else {
+          setCalendarEvents([]);
+        }
+      } catch (e) {
+        console.error("讀取本地歷史行程失敗:", e);
+      }
+      return;
+    }
     const historyRef = collection(db, 'history');
     return onSnapshot(historyRef, (snapshot) => {
       const loadedEvents = snapshot.docs.map(doc => {
@@ -542,8 +567,10 @@ export default function App() {
   // ⚠️ 已修復：使用 writeBatch 批次寫入，100% 保證 10 個雲端預設點子一次性成功加入！
   const handleLoadDefaults = async () => {
     if (!isFirebaseConfigured || !user || !db) {
-      setIdeas(defaultIdeas.map((item, index) => ({ id: `local-default-${index}-${Date.now()}`, ...item })));
-      showToast("成功載入本地預設點子！");
+      const newLocal = defaultIdeas.map((item, index) => ({ id: `local-default-${index}-${Date.now()}`, ...item }));
+      setIdeas(newLocal);
+      localStorage.setItem('localIdeas', JSON.stringify(newLocal));
+      showToast("成功載入 10 個本地點子並已存檔！");
       return;
     }
     try {
@@ -571,8 +598,10 @@ export default function App() {
   const handleAddIdea = async (text, category) => {
     if (!isFirebaseConfigured || !user || !db) {
       const newLocalIdea = { id: `local-new-${Date.now()}`, text, category };
-      setIdeas(prev => [newLocalIdea, ...prev]);
-      showToast("已加入新點子（本地）！");
+      const updated = [newLocalIdea, ...ideas];
+      setIdeas(updated);
+      localStorage.setItem('localIdeas', JSON.stringify(updated));
+      showToast("已加入新點子並自動存檔！");
       return;
     }
     try {
@@ -586,8 +615,10 @@ export default function App() {
 
   const handleDeleteIdea = async (id) => {
     if (!isFirebaseConfigured || !user || !db || id.startsWith('local-')) {
-      setIdeas(prev => prev.filter(item => item.id !== id));
-      showToast("已刪除本地點子");
+      const updated = ideas.filter(item => item.id !== id);
+      setIdeas(updated);
+      localStorage.setItem('localIdeas', JSON.stringify(updated));
+      showToast("已刪除點子（本地存檔已同步）");
       return;
     }
     try {
@@ -600,11 +631,15 @@ export default function App() {
 
   const handleDeleteEvent = async (id) => {
     if (!isFirebaseConfigured || !user || !db || id.startsWith('local-')) {
-      setCalendarEvents(prev => prev.filter(item => item.id !== id));
+      const updated = calendarEvents.filter(item => item.id !== id);
+      setCalendarEvents(updated);
+      localStorage.setItem('localHistory', JSON.stringify(updated));
+      showToast("已刪除行程（本地存檔已同步）");
       return;
     }
     try {
       await deleteDoc(doc(db, 'history', id));
+      showToast("已刪除行程紀錄");
     } catch (e) {
       console.error(e);
     }
@@ -614,8 +649,10 @@ export default function App() {
     if (!selectedDate) return;
     if (!isFirebaseConfigured || !user || !db) {
       const newLocalEvent = { id: `local-event-${Date.now()}`, idea: ideaText, date: selectedDate, type: 'manual' };
-      setCalendarEvents(prev => [newLocalEvent, ...prev]);
-      showToast("已加入行程（本地模式）！");
+      const updated = [newLocalEvent, ...calendarEvents];
+      setCalendarEvents(updated);
+      localStorage.setItem('localHistory', JSON.stringify(updated));
+      showToast("已加入行程並完成本地存檔！");
       return;
     }
     try {
@@ -681,10 +718,12 @@ export default function App() {
           type: 'gacha'
         }).catch(e => console.error("雲端寫入歷史失敗:", e));
       } else {
-        // 本地模式：直接保存進 state 歷史中
+        // 本地模式：直接保存進 state 歷史中，並即時安全備份至 localStorage! 💾
         const todayStr = getLocalDateString(new Date());
         const newLocalEvent = { id: `local-event-${Date.now()}`, idea: selectedIdea.text, date: todayStr, type: 'gacha' };
-        setCalendarEvents(prev => [newLocalEvent, ...prev]);
+        const updated = [newLocalEvent, ...calendarEvents];
+        setCalendarEvents(updated);
+        localStorage.setItem('localHistory', JSON.stringify(updated));
       }
 
       // ⚠️ 修改：這段彈窗延遲與網絡寫入完全脫鉤，保證在扭蛋落地 800ms 後 100% 準時流暢彈出！
@@ -758,13 +797,13 @@ export default function App() {
           <div className="bg-amber-50/90 backdrop-blur-sm border-b border-amber-200/50 px-4 py-2 flex items-center justify-between text-[11px] text-amber-800 shrink-0 z-50">
             <span className="flex items-center">
               <Sparkles className="w-3.5 h-3.5 mr-1.5 text-amber-500 animate-pulse shrink-0" />
-              本地預覽模式（功能正常，更換金鑰後可與伴侶同步數據）
+              本地保存模式（進度已自動安全存檔在瀏覽器中）
             </span>
             <button 
-              onClick={() => showToast("請於 src/App.jsx 內替換為您專屬的 Firebase 金鑰！")}
+              onClick={() => showToast("未來更換金鑰後可與伴侶跨裝置同步數據！")}
               className="underline font-bold text-amber-600 hover:text-amber-700 ml-1 shrink-0"
             >
-              設定方法
+              設定說明
             </button>
           </div>
         )}
